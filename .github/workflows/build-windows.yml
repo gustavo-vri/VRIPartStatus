@@ -1,0 +1,75 @@
+name: Gerar instalador Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Versão
+        id: ver
+        shell: bash
+        run: |
+          V="1.0.${GITHUB_RUN_NUMBER}"
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Ícone e logo provisório
+        run: python installer\gerar_icones.py
+
+      - name: Gerar executável (PyInstaller)
+        run: >
+          pyinstaller --noconfirm --windowed --name VRI_PartStatus
+          --icon assets\icone.ico --add-data "assets;assets"
+          --collect-all customtkinter --hidden-import keyring.backends.Windows
+          app.py
+
+      - name: Teste rápido do executável
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\VRI_PartStatus\VRI_PartStatus.exe" -ArgumentList "--help" -PassThru -Wait
+          Write-Host "exit code: $($p.ExitCode)"
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Gerar instalador (Inno Setup)
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.ver.outputs.v }}" installer\VRI_PartStatus.iss'
+        shell: pwsh
+
+      - name: Versão portátil (zip)
+        shell: pwsh
+        run: Compress-Archive -Path dist\VRI_PartStatus\* -DestinationPath "Output\VRI_PartStatus_portatil_${{ steps.ver.outputs.v }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VRI_PartStatus_${{ steps.ver.outputs.v }}
+          path: Output/*
+
+      - name: Publicar versão (Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: VRI PartStatus ${{ steps.ver.outputs.v }}
+          make_latest: true
+          body: |
+            Instalador do VRI PartStatus.
+            - VRI_PartStatus_Setup_${{ steps.ver.outputs.v }}.exe: instalador (não precisa de Python nem de administrador)
+            - VRI_PartStatus_portatil_${{ steps.ver.outputs.v }}.zip: versão portátil (extrair e executar)
+          files: Output/*
